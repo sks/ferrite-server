@@ -507,6 +507,36 @@ GET /api/clients/aa:bb:cc:dd:ee:ff/stats?hours=24
 - `activity` — 10-minute buckets with any queries, oldest first.
 - `404` if no queries have been seen from the device.
 
+### `GET /api/clients/:device/suggest-allow` — what a device needs
+
+What to put in `allow` so the device keeps working in a default-deny profile,
+worked out from the names it asked for. Read-only: save the entries with
+`PUT /api/blocklist/profiles`.
+
+```
+GET /api/clients/aa:bb:cc:dd:ee:ff/suggest-allow?hours=168
+```
+
+```json
+{
+  "hours": 168,
+  "observed_hours": 97,
+  "truncated": false,
+  "allow": [{ "entry": "api.camera.example", "queries": 812, "names": ["api.camera.example"] }],
+  "skipped": [{ "domain": "dns.google", "reason": "bypass" }]
+}
+```
+
+- `hours` — how far back to look (default 168, at most 720).
+- `observed_hours` — how long ago the device's first query in that window was.
+  A short time means rare jobs, such as firmware updates, may not be seen yet.
+- Three or more names under one domain become one entry for the domain, except
+  on shared clouds, where that would open every other customer's names too.
+- `skipped` — `blocked`: every query was blocked already; `bypass`: an
+  encrypted-DNS server, which would let the device look names up unfiltered.
+- `truncated` — `true` if only its 2000 most-asked names were looked at.
+- `404` while `storage.log_queries` is off.
+
 ### `GET /api/clients/aliases` — list manual aliases
 
 ```json

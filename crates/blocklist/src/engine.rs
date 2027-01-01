@@ -407,7 +407,7 @@ impl Blocklist {
     /// `[[zones]]` suffixes. These resolve normally — and stay subject to the
     /// regular block sources — so LAN plumbing (PTR lookups, mDNS names,
     /// router zones) keeps working without any per-profile configuration.
-    fn is_local_infra(&self, domain: &str) -> bool {
+    pub fn is_local_infra(&self, domain: &str) -> bool {
         if !domain.contains('.') {
             return true;
         }

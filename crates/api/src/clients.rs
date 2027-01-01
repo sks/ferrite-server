@@ -317,15 +317,7 @@ pub async fn client_ip_stats(
         )));
     }
 
-    // One device may be known under several tokens — the Clients list merges
-    // them by name and passes them all, comma-separated: a Mac whose private
-    // Wi-Fi address changed is one device with two MACs.
-    let mut devices: Vec<String> = Vec::new();
-    for d in device.split(',').map(str::trim).filter(|d| !d.is_empty()) {
-        if !devices.iter().any(|x| x == d) && devices.len() < MAX_DEVICE_TOKENS {
-            devices.push(d.to_string());
-        }
-    }
+    let devices = split_device_tokens(&device);
     let storage = &state.inner.storage;
     let stats = storage.client_stats(&devices).await?.ok_or_else(|| {
         ApiError(ferrite_core::error::FeriteError::NotFound(format!(
@@ -393,6 +385,94 @@ pub async fn client_ip_stats(
         "top_blocked": top_blocked,
         "services": services,
         "activity": activity,
+    })))
+}
+
+/// The tokens in a device path segment. One device may be known under several —
+/// the Clients list merges them by name and passes them all, comma-separated: a
+/// Mac whose private Wi-Fi address changed is one device with two MACs.
+fn split_device_tokens(device: &str) -> Vec<String> {
+    let mut devices: Vec<String> = Vec::new();
+    for d in device.split(',').map(str::trim).filter(|d| !d.is_empty()) {
+        if !devices.iter().any(|x| x == d) && devices.len() < MAX_DEVICE_TOKENS {
+            devices.push(d.to_string());
+        }
+    }
+    devices
+}
+
+/// How far back suggestions look by default: a week, so weekly jobs such as
+/// firmware checks are seen.
+const SUGGEST_HOURS: u64 = 168;
+/// The longest look back: the default retention of the query log.
+const SUGGEST_MAX_HOURS: u64 = 720;
+/// How many distinct names suggestions are made from.
+const SUGGEST_SCAN: usize = 2_000;
+
+/// GET /api/clients/:device/suggest-allow — what to allow so the device keeps
+/// working in a default-deny profile, from what it asked for so far. Changes
+/// nothing: the panel shows the entries and saves them with the profile.
+pub async fn suggest_allow(
+    State(state): State<AppState>,
+    Path(device): Path<String>,
+    Query(params): Query<DeviceStatsParams>,
+) -> Result<Json<Value>, ApiError> {
+    use ferrite_blocklist::suggest::{self, SkipReason};
+
+    // Built from the query log, so there is nothing to go on while it is off.
+    if !state.inner.record_switches.scope().queries {
+        return Err(ApiError(ferrite_core::error::FeriteError::NotFound(
+            "the query log is off, so there is no history to suggest from".into(),
+        )));
+    }
+    let devices = split_device_tokens(&device);
+    let hours = params
+        .hours
+        .unwrap_or(SUGGEST_HOURS)
+        .clamp(1, SUGGEST_MAX_HOURS);
+    let now = chrono::Utc::now().timestamp();
+    let since = now - (hours * 3600) as i64;
+    let storage = &state.inner.storage;
+    let seen = storage
+        .device_domains(&devices, since, SUGGEST_SCAN, false)
+        .await?;
+    // How long it has been watched decides how far to trust the result.
+    let observed_hours = storage
+        .device_activity(&devices, since)
+        .await?
+        .iter()
+        .map(|a| a.bucket)
+        .min()
+        .map_or(0, |first| (now - first).max(0) / 3600);
+
+    let truncated = seen.len() == SUGGEST_SCAN;
+    let found = suggest::suggest_allow(
+        seen.into_iter()
+            .filter(|d| !state.inner.blocklist.is_local_infra(&d.domain))
+            .map(|d| (d.domain, d.total, d.blocked)),
+    );
+    let allow: Vec<Value> = found
+        .allow
+        .into_iter()
+        .map(|a| json!({ "entry": a.entry, "queries": a.queries, "names": a.names }))
+        .collect();
+    let skipped: Vec<Value> = found
+        .skipped
+        .into_iter()
+        .map(|(domain, why)| {
+            let reason = match why {
+                SkipReason::Blocked => "blocked",
+                SkipReason::Bypass => "bypass",
+            };
+            json!({ "domain": domain, "reason": reason })
+        })
+        .collect();
+    Ok(Json(json!({
+        "hours": hours,
+        "observed_hours": observed_hours,
+        "truncated": truncated,
+        "allow": allow,
+        "skipped": skipped,
     })))
 }
 
@@ -485,6 +565,60 @@ mod tests {
         let (now, from) = client_time_window(&params);
 
         assert_eq!(now - from, 24 * 3600);
+    }
+
+    #[tokio::test]
+    async fn suggestions_come_from_what_the_device_used() {
+        use ferrite_core::recording::RecordScope;
+        use ferrite_core::types::{QueryEntry, QueryStatus};
+
+        let (state, db) = ferrite_app::test_support::app_state("suggest-allow").await;
+        let first = chrono::Utc::now() - chrono::Duration::hours(50);
+        let q = |id: u64, ip: &str, domain: &str, status: QueryStatus| QueryEntry {
+            id,
+            timestamp: first,
+            domain: domain.into(),
+            query_type: 1,
+            client_ip: ip.into(),
+            device: ip.into(),
+            status,
+            latency_ms: 1,
+            upstream: None,
+            rcode: 0,
+        };
+        let cam = "192.168.1.50";
+        state
+            .inner
+            .storage
+            .write_batch(
+                vec![
+                    q(1, cam, "api.camera.test", QueryStatus::Upstream),
+                    q(2, cam, "ads.example.test", QueryStatus::Blocked),
+                    q(3, cam, "nas.lan", QueryStatus::Upstream),
+                    q(4, "192.168.1.51", "other.test", QueryStatus::Upstream),
+                ],
+                RecordScope::ALL,
+            )
+            .await
+            .unwrap();
+
+        let Json(v) = suggest_allow(
+            State(state.clone()),
+            Path(cam.into()),
+            Query(DeviceStatsParams::default()),
+        )
+        .await
+        .unwrap();
+
+        // Not the other device's name, and not the local one.
+        assert_eq!(v["allow"].as_array().unwrap().len(), 1);
+        assert_eq!(v["allow"][0]["entry"], "api.camera.test");
+        assert_eq!(v["skipped"][0]["domain"], "ads.example.test");
+        assert_eq!(v["skipped"][0]["reason"], "blocked");
+        assert!((49..=51).contains(&v["observed_hours"].as_i64().unwrap()));
+
+        drop(state);
+        ferrite_app::test_support::cleanup_sqlite(&db);
     }
 
     #[tokio::test]

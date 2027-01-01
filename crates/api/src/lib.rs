@@ -79,6 +79,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/clients/aliases", post(clients::add_alias))
         .route("/clients/aliases/{ip}", delete(clients::remove_alias))
         .route("/clients/{ip}/stats", get(clients::client_ip_stats))
+        .route("/clients/{ip}/suggest-allow", get(clients::suggest_allow))
         // Blocklist management
         .route("/blocklist/blacklist", get(blocklist::list_blacklist))
         .route("/blocklist/blacklist", post(blocklist::add_blacklist))

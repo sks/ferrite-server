@@ -11,6 +11,7 @@ mod refresh;
 pub mod safesearch;
 mod services;
 mod subscriptions;
+pub mod suggest;
 
 pub use domains::DomainSet;
 pub use engine::Blocklist;
