@@ -11,6 +11,11 @@ doing and why each name was allowed, blocked or routed.
 It runs as one process without root on anything from a Raspberry Pi to a NAS,
 and keeps everything it learns on that box.
 
+> **About this fork.** Based on [koroblabs/ferrite-server](https://github.com/koroblabs/ferrite-server),
+> which did nearly all the work here. This fork makes it easier for families: ready-made
+> Kids, Bedtime and Homework profiles, and guided lockdown for smart devices.
+> **New here? Start with the [home setup guide](docs/HOME_SETUP.md).**
+
 ## What it does
 
 **Filtering for the whole network.** Subscribe to blocklists and allowlists in
@@ -184,7 +189,7 @@ listener ports **hot-reload** — no restart.
 ```yaml
 services:
   ferrite:
-    image: ghcr.io/koroblabs/ferrite-server:latest
+    image: ghcr.io/sks/ferrite-server:latest
     container_name: ferrite
     restart: unless-stopped
     network_mode: host          # so ferrite sees real client IPs (see note below)
@@ -202,15 +207,15 @@ docker run -d --name ferrite \
   --network host \
   --cap-add=NET_BIND_SERVICE \
   -v ferrite-data:/var/lib/ferrite \
-  ghcr.io/koroblabs/ferrite-server:latest
+  ghcr.io/sks/ferrite-server:latest
 ```
 
 **Static binary.** Every release ships musl binaries for `x86_64` and `aarch64`
 with a `.sha256` next to each, so you can verify before running anything:
 
 ```bash
-VER=v0.2.4; ARCH=$(uname -m)-unknown-linux-musl
-BASE=https://github.com/koroblabs/ferrite-server/releases/download/$VER
+VER=v0.2.5; ARCH=$(uname -m)-unknown-linux-musl
+BASE=https://github.com/sks/ferrite-server/releases/download/$VER
 curl -fsSLO $BASE/ferrite-$VER-$ARCH.tar.gz
 curl -fsSL  $BASE/ferrite-$VER-$ARCH.tar.gz.sha256 | sha256sum -c -
 tar -xzf ferrite-$VER-$ARCH.tar.gz && sudo install -m755 ferrite /usr/local/bin/ferrite
@@ -220,7 +225,7 @@ tar -xzf ferrite-$VER-$ARCH.tar.gz && sudo install -m755 ferrite /usr/local/bin/
 Read it before you run it; it is not piped into a shell here on purpose:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/koroblabs/ferrite-server/main/install.sh
+curl -fsSLO https://raw.githubusercontent.com/sks/ferrite-server/main/install.sh
 less install.sh          # see what it does
 sudo sh install.sh
 ```

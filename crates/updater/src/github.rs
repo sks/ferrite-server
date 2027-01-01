@@ -5,7 +5,7 @@ use crate::checksum;
 use ferrite_core::error::{FeriteError, Result};
 
 pub const RELEASE_API_BASE: &str = "https://api.github.com";
-pub const RELEASE_OWNER: &str = "koroblabs";
+pub const RELEASE_OWNER: &str = "sks";
 pub const RELEASE_REPO_SERVER: &str = "ferrite-server";
 pub const RELEASE_REPO_WEB: &str = "ferrite-web";
 
